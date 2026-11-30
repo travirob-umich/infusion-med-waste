@@ -9,7 +9,6 @@ altair
 ipykernel
 joblib
 matplotlib
-Microsoft ODBC Driver for SQL Server
 numpy
 pandas
 private.py (DB_CONN_STR, pharm_ids, sites_accounts)
@@ -26,6 +25,7 @@ xgboost
 ```
 Database access (Michigan Medicine Pharmady Data Warehouse)
 Internet access to rxnav.nlm.nih.gov
+Microsoft ODBC Driver for SQL Server
 ```
 ## Project Structure
 ```
