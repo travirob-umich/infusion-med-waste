@@ -51,4 +51,4 @@ Run this second. Performs additional cleaning on invoice dataset.
 Run this after 1 and 2. Contains figures and descriptive analysis of medication use and waste trends.
 
 **4. classification.ipynb**
-Run thsi after 1 and 2. Contains classification pipeline and evaluation metrics.
+Run this after 1 and 2. Contains classification pipeline and evaluation metrics.
