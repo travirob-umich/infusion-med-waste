@@ -13,7 +13,6 @@ numpy
 pandas
 private.py (DB_CONN_STR, pharm_ids, sites_accounts)
 pyodbc
-Python 3.13
 requests
 scikit-learn
 shap
