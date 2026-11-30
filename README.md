@@ -22,7 +22,7 @@ sqlalchemy
 xgboost
 ```
 
-#Assets
+## Assets
 ```
 Database access (Michigan Medicine Pharmady Data Warehouse)
 Internet access to rxnav.nlm.nih.gov
@@ -39,3 +39,13 @@ medication waste/
 ├──classification.ipynb       #Notebook2: Predction of waste and evaluation
 └── README.md
 ```
+
+## Pipeline
+**1. refresh_data.py**
+Run this first. Runs required SQL queries, performs data cleaning/merging steps, and saves as local csv.
+**2. invoice.py **
+Run this second. Performs additional cleaning on invoice dataset.
+**3. visual_exploration.ipynb **
+Run this after 1 and 2. Contains figures and descriptive analysis of medication use and waste trends.
+**4. classification.ipynb **
+Run thsi after 1 and 2. Contains classification pipeline and evaluation metrics.
