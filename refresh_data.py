@@ -1,27 +1,24 @@
-"""Refresh the dispense / order / MAR extracts from PharmDW.
-
-Writes to the same folder as this script:
-    disp_df.csv, disp2_df.csv, ord_df.csv, mar_df.csv, disp_ord_mar_df.csv
-
-dispenses_mar.ipynb then loads disp_ord_mar_df.csv under "Clean Data".
-"""
+"""Refreshes the dispense / order / MAR extracts from PharmDW """
 
 #---------------------Import statements---------------------------
+import os
+import re
 import urllib.parse
-from pathlib import Path
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 from sqlalchemy import create_engine
 
-from private import DB_CONN_STR, sites_accounts, pharm_ids
+from private import DB_CONN_STR, pharm_ids
+
+#------------------------Make output directory-----------------------
+os.makedirs('data', exist_ok=True)
 
 #------------------------Objects------------------------------------
-OUT_DIR = Path(__file__).resolve().parent / 'data'
 
 START_DATE = '2025-01-01'
 
-#Friendly pharmacy  names
+#Friendly pharmacy names
 sites_disprx = {'UM CC INFUSION SATELLITE PHARMACY':'RCC',
        'UM CC EAA INFUSION SATELLITE PHARMACY':'EAA',
        'UM CC BRIGHTON INFUSION IVPREP PHARMACY':'BCSC',
@@ -38,6 +35,26 @@ sites_disprx = {'UM CC INFUSION SATELLITE PHARMACY':'RCC',
        'UM CW 7 FLOOR IVPREP (PEDIATRIC)':'CW7',
        'UM CW 7 FLOOR SATELLITE (PEDIATRIC)':'CW7'}
 
+ma_list = [ ##Created from document using Claude Opus 5.5, medium effort. Edited manually.
+        'arsenic','atezolizumab',
+        'bevacizumab-awwb','bleomycin','blinatumomab','bortezomib',
+        'carboplatin','carfilzomib','cisplatin','cyclophosphamide','cytarabine','dexamethasone',
+        'dacarbazine','daunorubicin','docetaxel','doxorubicin','durvalumab',
+        'etoposide',
+        'fludarabine','fluorouracil','fosaprepitant','furosemide',
+        'gemcitabine',
+        'heparin',
+        'ifosfamide',
+        'mesna',
+        'infliximab-dyyb','irinotecan','iron sucrose',
+        'leucovorin',
+        'mannitol','methotrexate','methylprednisolone','mitomycin',
+        'nivolumab',
+        'oxaliplatin',
+        'paclitaxel','pembrolizumab','pemetrexed',
+        'rituximab','rituximab-pvvr',
+        'topotecan',
+        'vedolizumab','vinblastine', 'vincristine','vinorelbine']
 
 
 
@@ -53,9 +70,7 @@ unit_map = {'ug':'mg',
             'mg':'mg',
             'g':'mg',
             'gm':'mg',
-            #non coverted
-            'mEq': 'mEq',
-            'mL': 'mL',
+            #not converted
             'syringe': 'syringe',
             'kit': 'kit',
             'un': 'units',
@@ -75,13 +90,6 @@ unit_map = {'ug':'mg',
             'patch': 'patch',
             'iu': 'units', 'u': 'units', 'usp': 'usp', 'ml': 'ml', 'vp': 'vp', np.nan: np.nan}
 
-q_pharm_ids = '''
-            select distinct
-                disp.PHARMACY_ID
-            from TAB.Workload_Dispenses_Clarity disp
-            where (disp.PHARMACY_NAME like 'UM CC%'
-                or  disp.PHARMACY_NAME like 'UM CW 7%')
-            '''
 q_disp = f'''
             select
                 disp.DISPDATETIME,
@@ -104,9 +112,11 @@ q_disp2 = f'''
                 disp2.order_med_id,
                 disp2.major_generic_name
             from VW.Workload_Dispenses_Clarity disp2
+            where disp2.DISPDATETIME >= '{START_DATE}'
+            and disp2.PHARMACY_ID in {pharm_ids}
             '''
 
-q_orders =  '''
+q_orders = f'''
         SELECT
             ord.ORDER_ID,
             ord.MEDICATION_ID,
@@ -137,7 +147,7 @@ q_orders =  '''
         WHERE
             (ord.DISPENSING_PHARMACY LIKE 'UM CC%'
             OR ord.DISPENSING_PHARMACY LIKE 'UM CW 7%')
-            and ord.ORDER_START_DTTM > '2025-01-01'
+            and ord.ORDER_START_DTTM > '{START_DATE}'
     '''
 
 q_concentration = '''
@@ -170,40 +180,17 @@ q_rxcui = '''
     from PharmDW.MART.med_info__erx_joined_rxnorm inf
     '''
 
-q_invoices =  '''
-    select
-        inv.invoice_date,
-        inv.invoice_number,
-        inv.ship_quantity,
-        inv.ndc_upc_number_raw,
-        inv.account_type,
-        inv.rx_description,
-        inv.ship_to_name,
-        inv.customer_star_account_number,
-        inv.monetary_amount,
-        inv.unit_price,
-        inv.unit_or_basis_of_measurement_code,
-        inv.rxcui,
-        inv.ner_rxcui,
-        inv.ndc_rxcui
-    from 
-        PharmDW.MART.finance__abc_invoices_joined_rxnorm inv
-    where
-    inv.customer_star_account_number in ('049432890',
-     '049431881',
-     '100586825',
-     '100586816',
-     '100586764',
-     '100586769',
-     '049379309',
-     '049379596',
-     '049437569',
-     '049437528',
-     '010560914',
-     '010560431')
-    '''
-
-q_epic_ndc = 'select * from CR.Med_ERx_to_NDC_Clarity ndc'
+q_epic_ndc = '''
+            SELECT DISTINCT
+                                    p.medication_id,
+                                    p.disp_product                       AS component_medication_id,
+                                    p.scd_rxcui                         AS scd,
+                                    p.scdc_rxcui                        AS scdc,
+                                    p.ndc_rxcui                         AS ndc_rxcui
+            FROM PharmDW.MART.med_info__erx_joined_rxnorm p
+            WHERE
+                (p.medication_id is not null or p.disp_product is not null)
+'''
 
 #---------------------------Functions------------------------------
 
@@ -213,52 +200,48 @@ def get_engine():
     params = urllib.parse.quote_plus(DB_CONN_STR)
     return create_engine(f"mssql+pyodbc:///?odbc_connect={params}")
 
-def sql_to_csv (q:str,engine,filename:str):
-    #Runs an sql query, cleans columns, and saves to CSV
+def sql_to_pkl (q:str,engine,filename:str):
+    #Runs an sql query, cleans columns, and saves to pkl
     print(f"fetching {filename} data")
     df = pd.read_sql(q,engine)
     df = clean_cols(df)
-    df_name = filename+'_df.csv'
-    save(df,name=f'{OUT_DIR}/{df_name}')
+    df_name = filename+'_df.pkl'
+    save(df,name=df_name)
     return df
 
 def refresh_data(engine):
     #Get dispense records
-    disp_df = sql_to_csv(q_disp,engine,'disp')
+    disp_df = sql_to_pkl(q_disp,engine,'disp')
     #Get generics (disp2 table)
-    disp2_df = sql_to_csv(q_disp2,engine,'disp2')
+    disp2_df = sql_to_pkl(q_disp2,engine,'disp2')
     #Get medication orders
-    ord_df = sql_to_csv(q_orders,engine,'ord')
+    ord_df = sql_to_pkl(q_orders,engine,'ord')
     #Get concentrations
-    concentration_df = sql_to_csv(q_concentration,engine,'concentration')
+    concentration_df = sql_to_pkl(q_concentration,engine,'concentration')
     #Get MAR records
-    mar_df = sql_to_csv(q_mar,engine,'mar')
+    mar_df = sql_to_pkl(q_mar,engine,'mar')
     #Get rxcui's
-    rxcui_df = sql_to_csv(q_rxcui,engine,'rxcui')
+    rxcui_df = sql_to_pkl(q_rxcui,engine,'rxcui')
     #Get ndcs
-    epic_ndc_df = sql_to_csv(q_epic_ndc,engine,'epic_ndc')
-    epic_ndc_df = epic_ndc_df.groupby(by='medication_id',as_index=False).agg('last')
-    save(epic_ndc_df,'epic_ndc_df.csv')
-    #Get_invoices
-    invoice_df = sql_to_csv(q_invoices,engine,'invoice')
+    epic_ndc_df = sql_to_pkl(q_epic_ndc,engine,'epic_ndc')
 
-    return disp_df, disp2_df, ord_df, concentration_df, mar_df,rxcui_df, epic_ndc_df, invoice_df
+    return disp_df, disp2_df, ord_df, concentration_df, mar_df,rxcui_df, epic_ndc_df
 
 #------------------Load Saved Data---------------
-def load_from_csv():
-    disp_df = pd.read_csv(f'{OUT_DIR}/disp_df.csv',low_memory=False)
-    disp2_df = pd.read_csv(f'{OUT_DIR}/disp2_df.csv',low_memory=False)
-    ord_df = pd.read_csv(f'{OUT_DIR}/ord_df.csv',low_memory=False)
-    concentration_df = pd.read_csv(f'{OUT_DIR}/concentration_df.csv',low_memory=False)
-    mar_df = pd.read_csv(f'{OUT_DIR}/mar_df.csv',low_memory=False)
-    rxcui_df = pd.read_csv(f'{OUT_DIR}/rxcui_df.csv',low_memory=False)
-    epic_ndc_df = pd.read_csv(f'{OUT_DIR}/epic_ndc_df.csv',low_memory=False)
+def load_from_pkl():
+    disp_df = pd.read_pickle('data/disp_df.pkl')
+    disp2_df = pd.read_pickle('data/disp2_df.pkl')
+    ord_df = pd.read_pickle('data/ord_df.pkl')
+    concentration_df = pd.read_pickle('data/concentration_df.pkl')
+    mar_df = pd.read_pickle('data/mar_df.pkl')
+    rxcui_df = pd.read_pickle('data/rxcui_df.pkl')
+    epic_ndc_df = pd.read_pickle('data/epic_ndc_df.pkl')
     return disp_df, disp2_df, ord_df,concentration_df, mar_df,rxcui_df, epic_ndc_df
 
 #------------------Merge Data--------------------
 def merge_data():
     #Load saved data
-    disp_df, disp2_df, ord_df,concentration_df, mar_df,rxcui_df, epic_ndc_df = load_from_csv()
+    disp_df, disp2_df, ord_df,concentration_df, mar_df,rxcui_df, epic_ndc_df = load_from_pkl()
     #First align merge column dtypes
     for df, cols in [(disp_df, ['order_med_id']),
                     (disp2_df, ['order_med_id']),
@@ -266,7 +249,7 @@ def merge_data():
                     (mar_df, ['order_med_id']),
                     (rxcui_df, ['ner_rxcui','medication_id']),
                     (concentration_df,['medication_id']),
-                    (epic_ndc_df,['medication_id'])]:
+                    (epic_ndc_df,['component_medication_id','medication_id'])]:
         for col in cols:
             df[col] = pd.to_numeric(df[col], errors='coerce').astype('Int64')
     print('Merging...')
@@ -278,10 +261,19 @@ def merge_data():
     merged = pd.merge(merged,
                   rxcui_df.rename(columns={'medication_id': 'component_medication_id'}),
                   on='component_medication_id', how='left')
-    merged = pd.merge(merged,epic_ndc_df,on='medication_id',how='left',validate=
-                      'many_to_one')
+    merged['component_medication_id'] = merged['component_medication_id'].fillna(merged['medication_id'])
 
-    save(merged,'disp_ord_mar_raw_df.csv')
+    #ndc_df: try first on component, then on med id. Fill na from first with second.
+    ##set up intermediate dataframes by dropping col not needed for merge
+    ## agg last to drop duplicates and keep approx. most recent entry
+    ndc_df_component = epic_ndc_df.drop(columns='medication_id').groupby('component_medication_id').agg('last')
+    ndc_df_med = epic_ndc_df.drop(columns='component_medication_id').groupby('medication_id').agg('last')
+    fallback = pd.merge(merged,ndc_df_med,left_on='component_medication_id', right_on='medication_id',how='left', validate='many_to_one')
+    merged = pd.merge(merged, ndc_df_component, on='component_medication_id', how='left', validate='many_to_one')
+    fill_cols = ['scd','scdc','ndc_rxcui']
+    merged[fill_cols] = merged[fill_cols].fillna(fallback[fill_cols])
+
+    save(merged,'disp_ord_mar_raw_df.pkl')
     return merged
 
 #------------------Clean Data--------------------
@@ -291,28 +283,23 @@ def clean_cols(df):
     return df
 
 def save(df, name):
-    path = OUT_DIR / name
-    df.to_csv(path, index=False)
+    path = 'data/'+name
+    df.to_pickle(path)
     print(f'  {name}: {len(df):,} rows')
 
-def clean_mar_df(mar_df:pd.DataFrame):
-    mar_df = mar_df.copy()
-    #Create label for med given
-    mar_df['given'] = mar_df['mar_action'].notna()
-    mar_df['not_given'] = 1- mar_df['given']
+def clean_id(val):
+    try:
+        result = str(int(float(val)))
+    except (TypeError, ValueError, OverflowError):
+        result = np.nan
+    return result
 
-    #Remove PRN orders
-    mar_df = mar_df.loc[~mar_df['ordered_frequency'].str.upper().str.contains('PRN')]
+def on_ma_list(df):
+    'Adds bool feature: on current make-ahead list?'
+    pattern = '|'.join(re.escape(x) for x in ma_list)
+    df['on_ma_list'] =  df['major_generic_name'].str.contains(pattern,case=False,na=False)
+    return df
 
-    #add month feature, map sites
-    mar_df['quarter'] = mar_df.disp_due_dttm.dt.to_period('Q').dt.to_timestamp()
-    mar_df['site'] = mar_df.dispensing_pharmacy.map(sites_disprx)
-
-    #Fill missing components/units from dispense qty/units
-    mar_df['component_medication_id'] = mar_df['component_medication_id'].fillna(mar_df['medication_id'])
-    mar_df['component_total_amount'] = mar_df.component_total_amount.fillna(mar_df.dispensed_qty)
-    mar_df['component_total_amount_unit'] = mar_df.component_total_amount_unit.fillna(mar_df.dispensed_unit)
-    return mar_df
 
 def standardize_units(df:pd.DataFrame,
                       col_dose:str,
@@ -325,56 +312,65 @@ def standardize_units(df:pd.DataFrame,
     df.loc[fill_mask,col_dose_units] = df.loc[fill_mask,col_dose_units].str.lower().map(unit_map)
     return df
 
-def concentration_to_dose(mar_df):
-    #Find rows where amount is ML
-    ml_mask = mar_df.component_total_amount_unit.str.lower().str.replace(' ','')=='ml'
-    #Get cocentration units
-    conc_list = mar_df.loc[ml_mask,'med_concentration_unit'].dropna().unique().tolist()
-    for conc_unit in conc_list:
-        per_ml_mask = mar_df.med_concentration_unit.str.lower().str.replace(' ','')==conc_unit
-        to_mg_mask = per_ml_mask & ml_mask
-        #Calculate amount in MG; update units label 
-        mar_df.loc[to_mg_mask,'component_total_amount'] = (mar_df.loc[to_mg_mask,'component_total_amount']
-                                                        * mar_df.loc[to_mg_mask,'med_concentration'])
-        mar_df.loc[to_mg_mask,'component_total_amount_unit'] = 'mg'
+def ml_to_dose(mar_df):
+    '''Converts mg/ml dose units to mg'''
+    #start with cleaned strings for dose unit and concentration unit
+    unit = mar_df.component_total_amount_unit.str.lower().str.replace(' ', '')
+    conc_unit = mar_df.med_concentration_unit.str.lower().str.replace(' ', '')
+    #find rows with ml and dose unit can be mapped by standardize_units
+    ##mask developed with Claude Opus 5.5 medium effort
+    dose_unit = conc_unit.str.removesuffix('/ml')
+    mask = ((unit == 'ml')
+        & conc_unit.str.endswith('/ml', na=False)
+        & dose_unit.isin(unit_map)
+        & mar_df.med_concentration.notna())
+
+    mar_df.loc[mask, 'component_total_amount'] *= mar_df.loc[mask, 'med_concentration']
+    #Extract dose unit from concentration
+    mar_df.loc[mask, 'component_total_amount_unit'] = dose_unit
     return mar_df
 
-def concentration_to_dose(mar_df):
-    #Find rows where amount is ML
-    ml_mask = mar_df.component_total_amount_unit.str.lower().str.replace(' ','')=='ml'
-    #Get cocentration units
-    conc_list = mar_df.loc[ml_mask,'med_concentration_unit'].dropna().unique().tolist()
-    #TODO: get concentration unit from concentration unit
-    for conc_unit in conc_list:
-        per_ml_mask = mar_df.med_concentration_unit.str.lower().str.replace(' ','')==conc_unit
-        to_mg_mask = per_ml_mask & ml_mask
-        #Calculate amount in MG; update units label 
-        mar_df.loc[to_mg_mask,'component_total_amount'] = (mar_df.loc[to_mg_mask,'component_total_amount']
-                                                        * mar_df.loc[to_mg_mask,'med_concentration'])
-        mar_df.loc[to_mg_mask,'component_total_amount_unit'] = 'mg'
-    return mar_df
 
 def clean_data():
-    merged = pd.read_csv(f'{OUT_DIR}/disp_ord_mar_raw_df.csv',
-                         parse_dates=['dispdatetime', 'disp_due_dttm', 'mar_orig_due_tm'],
-                         low_memory=False)
-    clean = clean_mar_df(merged)
-    clean = concentration_to_dose(clean)
+    mar_df = pd.read_pickle('data/disp_ord_mar_raw_df.pkl')
+
+    #Create label for med given
+    mar_df['given'] = mar_df['mar_action'].notna()
+    mar_df['not_given'] = 1- mar_df['given']
+
+    #Remove PRN orders
+    mar_df = mar_df.loc[~mar_df['ordered_frequency'].str.upper().str.contains('PRN')]
+
+    #add quarter feature, map sites
+    mar_df['quarter'] = mar_df.disp_due_dttm.dt.to_period('Q').dt.to_timestamp()
+    mar_df['site'] = mar_df.dispensing_pharmacy.map(sites_disprx)
+
+    #Fill missing components/units from dispense qty/units
+    mar_df['component_medication_id'] = mar_df['component_medication_id'].fillna(mar_df['medication_id'])
+    mar_df['component_total_amount'] = mar_df.component_total_amount.fillna(mar_df.dispensed_qty)
+    mar_df['component_total_amount_unit'] = mar_df.component_total_amount_unit.fillna(mar_df.dispensed_unit)
+
+    #Set datetime dtypes
+    dt_cols = ['dispdatetime', 'disp_due_dttm', 'mar_orig_due_tm']
+    mar_df[dt_cols] = mar_df[dt_cols].apply(pd.to_datetime, errors='coerce')
+    clean = mar_df
+
+    #Apply helper functions
+    clean = ml_to_dose(clean)
     clean = standardize_units(clean,'component_total_amount','component_total_amount_unit')
-    save(clean,'disp_ord_mar_df.csv')
+    clean = on_ma_list(clean)
+    id_cols =  ['order_med_id', 'order_id', 'mrn',
+           'medication_id', 'component_medication_id', 'ordering_provider_id',
+           'ner_rxcui', 'scd', 'scdc', 'ndc_rxcui']
+    clean[id_cols] = clean[id_cols].map(clean_id)
+    save(clean,'disp_ord_mar_df.pkl')
     return clean
 
 #---------------------------Main-------------------------------------------
-def main(refresh_pharm_ids = False):
+def main():
     #--------Connect to DB------------
     engine = get_engine()
-    #Get pharmacy ids
-    if refresh_pharm_ids:
-        print('refreshing pharmacy ids')
-        pharm_ids = pd.read_sql(q_pharm_ids,engine)
-        pharm_ids = pharm_ids['PHARMACY_ID'].astype('int64').tolist()
-        pharm_ids = '(' + ','.join(str(i) for i in pharm_ids) + ')'
-    
+
     #--------Query data--------
     refresh_data(engine)
 
