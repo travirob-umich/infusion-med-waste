@@ -1,0 +1,18 @@
+# Python 3.12 or later
+# Also requires the Microsoft ODBC Driver for SQL Server (not installable with pip)
+# Install with: python -m pip install -r requirements.txt
+
+altair==6.3.0
+ipykernel==7.4.0
+joblib==1.6.0
+matplotlib==3.11.2
+numpy==2.5.5
+pandas==3.1.1
+pyodbc==5.5.0            # SQL Server driver used by sqlalchemy
+requests==2.34.2
+shap==0.54.1
+sqlalchemy
+tqdm
+vl-convert-python        # lets altair save charts as PNG
+scikit-learn==1.9.1
+xgboost==3.4.1
