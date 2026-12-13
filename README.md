@@ -1,37 +1,33 @@
 # infusion-med-waste
-Visualization and prediction of medication waste for an outpatient infusion center
+
+This project combines dispense, order, medication administration record (MAR), and invoice data to visualizae and predict  medication waste for outpatient infusion centers.
+
+
 
 ## Prerequisites: 
-Python 3.9+
+
+### Access
+
+- Michigan Medicine Pharmacy Data Warehouse (PharmDW)
+- [Microsoft ODBC Driver for SQL Server]
+- Internet access to `api.fda.gov` (package descriptions) and `rxnav.nlm.nih.gov` (RxNorm lookups)
+
+### Python
+
+Python 3.12 or later, with these packages:
+
 Packages: 
 ```
-altair
-ipykernel
-joblib
-matplotlib
-numpy
-pandas
-private.py (DB_CONN_STR, pharm_ids, sites_accounts)
-pyodbc
-requests
-scikit-learn
-shap
-sqlalchemy
-xgboost
+pip install altair ipykernel joblib matplotlib numpy pandas pyodbc requests scikit-learn shap sqlalchemy tqdm vl-convert-python xgboost
 ```
 
-## Assets
-```
-Database access (Michigan Medicine Pharmady Data Warehouse)
-Internet access to rxnav.nlm.nih.gov
-Microsoft ODBC Driver for SQL Server
-```
 ## Project Structure
 ```
 medication waste/
-├──data/                      #output directory CSV files retrieved via SQL, intermediate, and cleaned dataframes
+├──data/                      #output directory raw, intermediate, and cleaned data (not in respository)
 ├──figures/                   #output directory for figures
 ├──models/                    #output for pickle files of trained models
+├── private.py                #connection settings and identifiers (not in repository)
 ├──refresh_data.py            #Python script: data loading and intiial cleaning
 ├──invoice.py                 #Python script: data cleaing
 ├──visual_exploration.ipynb   #Notebook 1: Descriptive analysis and visualization
@@ -41,10 +37,13 @@ medication waste/
 
 ## Pipeline
 **1. refresh_data.py**
-Run this first. Runs required SQL queries, performs data cleaning/merging steps, and saves as local csv.
+Run this first. Runs required SQL queries for clinical data, performs data cleaning/merging steps, and saves as local pickle.
 
 **2. invoice.py**
-Run this second. Performs additional cleaning on invoice dataset.
+Run this second. Runs required SQL query for invoices. Performs additional cleaning on invoice dataset and fetches package descriptions form FDA API.
+
+**4. rxnav.py**
+Run this third. Fetches RxNav data for medications in both clinical and invoice data and saves a lookup table. 
 
 **3. visual_exploration.ipynb**
 Run this after 1 and 2. Contains figures and descriptive analysis of medication use and waste trends.
