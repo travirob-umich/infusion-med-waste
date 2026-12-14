@@ -45,8 +45,8 @@ Run this second. Runs required SQL query for invoices. Performs additional clean
 **4. rxnav.py**
 Run this third. Fetches RxNav data for medications in both clinical and invoice data and saves a lookup table. 
 
-**3. visual_exploration.ipynb**
-Run this after 1 and 2. Contains figures and descriptive analysis of medication use and waste trends.
+**5. visual_exploration.ipynb**
+Run this after 1-3. Contains figures and descriptive analysis of medication use and waste trends.
 
-**4. classification.ipynb**
-Run this after 1 and 2. Contains classification pipeline and evaluation metrics.
+**5. classification.ipynb**
+Run this after 1. Contains classification pipeline and evaluation metrics.
