@@ -1,5 +1,5 @@
 '''
-This script retrieves data from RxNAV REST API for unique NDCs in EMR and Invoice dataset and constructs a lookup table
+This script retrieves data from RxNAV REST API for unique NDCs in EMR and Invoice dataset and constructs a lookup table. Exceptions are logged to a text file.
 '''
 
 #Import statements
