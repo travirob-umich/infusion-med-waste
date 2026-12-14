@@ -27,7 +27,7 @@ medication waste/
 ├──data/                      #output directory raw, intermediate, and cleaned data (not in respository)
 ├──figures/                   #output directory for figures
 ├──models/                    #output for pickle files of trained models
-├── private.py                #connection settings and identifiers (not in repository)
+├──private.py                #connection settings and identifiers (not in repository)
 ├──refresh_data.py            #Python script: data loading and intiial cleaning
 ├──invoice.py                 #Python script: data cleaing
 ├──visual_exploration.ipynb   #Notebook 1: Descriptive analysis and visualization
